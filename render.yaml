@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: cinco-estandartes
+    runtime: go
+    plan: free
+    region: virginia
+    buildCommand: go build -o servidor .
+    startCommand: ./servidor
+    healthCheckPath: /ola
