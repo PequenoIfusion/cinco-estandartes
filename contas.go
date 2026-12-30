@@ -135,9 +135,25 @@ func (c *Contas) caiu(w http.ResponseWriter, err error) {
 	erra(w, 503, "fora")
 }
 
+// aceita o nome escrito com maiúsculas ou minúsculas e o endereço copiado com psql '…'
+func endBanco() string {
+	for _, l := range os.Environ() {
+		if k, v, _ := strings.Cut(l, "="); strings.EqualFold(strings.TrimSpace(k), "DATABASE_URL") {
+			v = strings.TrimSpace(v)
+			if i := strings.Index(v, "postgres"); i > 0 {
+				v = v[i:]
+			}
+			if v = strings.Trim(v, "'\" "); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
 func ligaContas(m *http.ServeMux) {
 	var c *Contas
-	if s := os.Getenv("DATABASE_URL"); s != "" {
+	if s := endBanco(); s != "" {
 		b, err := abreBanco(s)
 		if err != nil {
 			fmt.Println(err)
