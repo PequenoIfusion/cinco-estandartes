@@ -24,7 +24,7 @@ import (
 
 const (
 	PORTA  = "8765"
-	VERSAO = "4.6"
+	VERSAO = "5.3"
 	VAGAS  = 3
 	LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // sem I, O, 0 e 1, que se confundem
 )
@@ -152,6 +152,7 @@ type Pedido struct {
 	Cod string          `json:"cod"`
 	I   int             `json:"i"`
 	D   int             `json:"d"`
+	Lv  int             `json:"lv"`
 	Eu  json.RawMessage `json:"eu"`
 }
 
@@ -259,7 +260,7 @@ func (j *Jogador) trata(m []byte) {
 		mapa := sorteia(6)
 		for _, o := range s.jog {
 			if o != nil {
-				o.diz(obj{"t": "vai", "i": s.i, "d": s.d, "mapa": mapa, "ids": L})
+				o.diz(obj{"t": "vai", "i": s.i, "d": s.d, "mapa": mapa, "ids": L, "lv": min(max(p.Lv, 1), 999)})
 			}
 		}
 		fmt.Println(hora(), "Partida começou na sala", s.cod, "com", len(L), "jogador(es)")
