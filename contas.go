@@ -140,9 +140,10 @@ func endBanco() string {
 	for _, l := range os.Environ() {
 		if k, v, _ := strings.Cut(l, "="); strings.EqualFold(strings.TrimSpace(k), "DATABASE_URL") {
 			v = strings.TrimSpace(v)
-			if i := strings.Index(v, "postgres"); i > 0 {
+			if i := strings.Index(strings.ToLower(v), "postgres"); i > 0 {
 				v = v[i:]
 			}
+			v = strings.Join(strings.Fields(v), "") // quebra de linha ou espaço que veio junto na cópia
 			if v = strings.Trim(v, "'\" "); v != "" {
 				return v
 			}
@@ -156,7 +157,8 @@ func ligaContas(m *http.ServeMux) {
 	if s := endBanco(); s != "" {
 		b, err := abreBanco(s)
 		if err != nil {
-			fmt.Println(err)
+			l := strings.ToLower(s) // só o formato, nunca o conteúdo
+			fmt.Println(err, "| tamanho", len(s), "| começa com postgresql://", strings.HasPrefix(l, "postgres://") || strings.HasPrefix(l, "postgresql://"), "| tem @", strings.Contains(s, "@"), "| tem neon.tech", strings.Contains(l, "neon.tech"), "| começa com http", strings.HasPrefix(l, "http"), "| parece chave napi_", strings.HasPrefix(l, "napi_"), "| senha escondida", strings.Contains(s, "***") || strings.Contains(s, "•"))
 		} else {
 			c = &Contas{b: b, tent: map[string][]time.Time{}, vez: make(chan struct{}, 2)}
 			go c.pronto()
