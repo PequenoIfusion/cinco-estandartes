@@ -386,8 +386,11 @@ func main() {
 		defer ligados.Add(-1)
 		c, err := aceita(w, r)
 		if err != nil {
+			fmt.Println("ligação recusada:", err)
 			return
 		}
+		fmt.Println("jogador ligado, total", ligados.Load())
+		defer func() { fmt.Println("jogador saiu, total", ligados.Load()-1) }()
 		j := &Jogador{c: c, visto: time.Now()}
 		defer func() { c.Fecha(); mu.Lock(); j.sai(); mu.Unlock() }()
 		ini, n := time.Now(), 0
@@ -408,6 +411,7 @@ func main() {
 		}
 	})
 	fmt.Println("Cinco Estandartes online, versão", VERSAO, "na porta", porta)
+	go autoteste()
 	srv := &http.Server{Addr: ":" + porta, Handler: m, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	fmt.Println(srv.ListenAndServe())
 	os.Exit(1)
