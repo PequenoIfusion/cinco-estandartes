@@ -104,12 +104,28 @@ func (c *Contas) pronto() bool {
 	return true
 }
 
+// o aplicativo abre o jogo de dentro do celular: não tem endereço de site nem usa cookie, manda a ficha no pedido
+func doApp(r *http.Request) bool { o := r.Header.Get("Origin"); return o == "null" || o == "file://" }
+
+func ficha(r *http.Request) string {
+	v := ""
+	if doApp(r) {
+		v, _ = strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	} else if k, err := r.Cookie(FICHA); err == nil {
+		v = k.Value
+	}
+	if len(v) != 64 {
+		return ""
+	}
+	return v
+}
+
 func (c *Contas) sessao(r *http.Request) (id, nome string, err error) {
-	k, e := r.Cookie(FICHA)
-	if e != nil || len(k.Value) != 64 {
+	k := ficha(r)
+	if k == "" {
 		return "", "", nil
 	}
-	L, err := c.b.Faz(`select c.id, c.nome from sessoes s join contas c on c.id = s.conta where s.ficha = $1 and s.usada > now() - interval '90 days'`, resumo(k.Value))
+	L, err := c.b.Faz(`select c.id, c.nome from sessoes s join contas c on c.id = s.conta where s.ficha = $1 and s.usada > now() - interval '90 days'`, resumo(k))
 	if err != nil || len(L) == 0 {
 		return "", "", err
 	}
@@ -124,6 +140,10 @@ func (c *Contas) comeca(w http.ResponseWriter, r *http.Request, id, nome string)
 	f := fichaNova(32)
 	if _, err := c.b.Faz(`insert into sessoes (ficha, conta) values ($1, $2::text::bigint)`, resumo(f), id); err != nil {
 		c.caiu(w, err)
+		return
+	}
+	if doApp(r) {
+		diz(w, 200, map[string]any{"u": nome, "f": f})
 		return
 	}
 	c.biscoito(w, r, f, 90)
@@ -189,8 +209,20 @@ func ligaContas(m *http.ServeMux) {
 				erra(w, 404, "desligado")
 				return
 			}
-			o, err := url.Parse(r.Header.Get("Origin")) // só a própria página pode mexer na conta
-			if r.Method != "POST" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") || err != nil || o.Host != r.Host {
+			if doApp(r) {
+				h := w.Header()
+				h.Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
+				h.Set("Vary", "Origin")
+				if r.Method == "OPTIONS" {
+					h.Set("Access-Control-Allow-Methods", "POST")
+					h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+					h.Set("Access-Control-Max-Age", "86400")
+					w.WriteHeader(204)
+					return
+				}
+			}
+			o, err := url.Parse(r.Header.Get("Origin")) // só a própria página ou o aplicativo podem mexer na conta
+			if r.Method != "POST" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") || err != nil || (o.Host != r.Host && !doApp(r)) {
 				erra(w, 400, "pedido")
 				return
 			}
@@ -215,7 +247,7 @@ func ligaContas(m *http.ServeMux) {
 			erra(w, 400, "senha")
 			return
 		}
-		if !c.pode("criar "+quem(r), 12, time.Hour, true) {
+		if !c.pode("criar "+quem(r), 30, time.Hour, true) {
 			erra(w, 429, "muitas")
 			return
 		}
@@ -263,13 +295,15 @@ func ligaContas(m *http.ServeMux) {
 		c.comeca(w, r, L[0][0], L[0][1])
 	})
 	rota("/conta/sair", 4096, func(w http.ResponseWriter, r *http.Request, q *pedido) {
-		if k, err := r.Cookie(FICHA); err == nil {
-			if _, err := c.b.Faz(`delete from sessoes where ficha = $1`, resumo(k.Value)); err != nil {
+		if k := ficha(r); k != "" {
+			if _, err := c.b.Faz(`delete from sessoes where ficha = $1`, resumo(k)); err != nil {
 				c.caiu(w, err)
 				return
 			}
 		}
-		c.biscoito(w, r, "", -1)
+		if !doApp(r) {
+			c.biscoito(w, r, "", -1)
+		}
 		diz(w, 200, map[string]any{"ok": true})
 	})
 	// abrir: esta página passa a ser a dona da conta; a anterior para de salvar
@@ -283,16 +317,14 @@ func ligaContas(m *http.ServeMux) {
 			erra(w, 401, "sessao")
 			return
 		}
-		if k, err := r.Cookie(FICHA); err == nil {
-			c.b.Faz(`update sessoes set usada = now() where ficha = $1`, resumo(k.Value))
-		}
-		L, err := c.b.Faz(`update contas set dono = $1, k = 0 where id = $2::text::bigint returning n, dados`, q.P, id)
+		c.b.Faz(`update sessoes set usada = now() where ficha = $1`, resumo(ficha(r)))
+		L, err := c.b.Faz(`update contas c set dono = $1, k = 0 from (select id, dono from contas where id = $2::text::bigint for update) v where c.id = v.id returning c.n, c.dados, v.dono`, q.P, id)
 		if err != nil || len(L) == 0 {
 			c.caiu(w, err)
 			return
 		}
 		n, _ := strconv.ParseInt(L[0][0], 10, 64)
-		diz(w, 200, map[string]any{"u": u, "n": n, "d": L[0][1]})
+		diz(w, 200, map[string]any{"u": u, "n": n, "d": L[0][1], "antes": L[0][2]})
 	})
 	rota("/conta/salvar", 2*MAXDADOS, func(w http.ResponseWriter, r *http.Request, q *pedido) {
 		if len(q.D) > MAXDADOS || !strings.HasPrefix(q.D, "{") || !json.Valid([]byte(q.D)) || strings.Contains(q.D, `\u0000`) {
