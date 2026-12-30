@@ -411,6 +411,7 @@ func main() {
 		}
 	})
 	fmt.Println("Cinco Estandartes online, versão", VERSAO, "na porta", porta)
+	ligaContas(m)
 	go autoteste()
 	srv := &http.Server{Addr: ":" + porta, Handler: m, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	fmt.Println(srv.ListenAndServe())
