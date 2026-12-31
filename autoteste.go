@@ -116,8 +116,39 @@ func testa(end string) (time.Duration, error) {
 	}
 	ini := time.Now()
 	a.manda(`*[["autoteste"]]`)
-	_, err = b.espera("autoteste")
-	return time.Since(ini), err
+	if _, err = b.espera("autoteste"); err != nil {
+		return 0, err
+	}
+	t := time.Since(ini)
+	return t, testaArena(a, b, eu)
+}
+
+// uma luta 1v1 inteira: criar, aparecer na lista, entrar, começar e ter um vencedor
+func testaArena(a, b *cliente, eu string) error {
+	a.manda(`{"t":"acriar","ar":1,` + eu + `}`)
+	s, err := a.espera(`"ar":1`)
+	if err != nil {
+		return err
+	}
+	m := regexp.MustCompile(`"cod":"(\w+)"`).FindStringSubmatch(s)
+	if m == nil {
+		return fmt.Errorf("arena sem código: %s", s)
+	}
+	b.manda(`{"t":"arenas"}`)
+	if _, err = b.espera(`"cod":"` + m[1]); err != nil {
+		return err
+	}
+	b.manda(`{"t":"entrar","cod":"` + m[1] + `",` + eu + `}`)
+	if _, err = b.espera(`"sala"`); err != nil {
+		return err
+	}
+	a.manda(`{"t":"acomecar"}`)
+	if _, err = b.espera(`"avai"`); err != nil {
+		return err
+	}
+	b.manda(`{"t":"amorri"}`)
+	_, err = a.espera(`"t":"afim","v":1`)
+	return err
 }
 
 func autoteste() {
@@ -131,5 +162,5 @@ func autoteste() {
 		fmt.Println("AUTOTESTE falhou:", err)
 		return
 	}
-	fmt.Println("AUTOTESTE ok: dois jogadores na mesma sala pela internet, mensagem em", t.Round(time.Millisecond))
+	fmt.Println("AUTOTESTE ok: grupo e arena funcionando pela internet, mensagem em", t.Round(time.Millisecond))
 }

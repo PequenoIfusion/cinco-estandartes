@@ -25,7 +25,8 @@ import (
 const (
 	PORTA  = "8765"
 	VERSAO = "5.4"
-	VAGAS  = 3
+	VAGAS  = 3 // no modo Grupo; na arena depende do tipo da sala
+	MAXJOG = 6
 	LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // sem I, O, 0 e 1, que se confundem
 )
 
@@ -43,12 +44,19 @@ type Jogador struct {
 	visto  time.Time
 	sala   *Sala
 	erros  int
+	time   int  // na arena: 1 azul, 2 vermelho
+	vivo   bool // na arena: ainda de pé nesta luta
 }
 type Sala struct {
 	cod        string
 	i, d       int
 	lider, sim int
-	jog        [VAGAS + 1]*Jogador
+	jog        [MAXJOG + 1]*Jogador
+	vagas      int
+	ar         int // 0: grupo de masmorra; 1, 2 ou 3: arena de 1v1, 2v2 ou 3v3
+	luta       int // número da luta em andamento; 0: nenhuma
+	nLuta      int
+	em         time.Time
 }
 
 var (
@@ -76,13 +84,16 @@ func (s *Sala) avisa() {
 	L := []obj{}
 	for _, j := range s.jog {
 		if j != nil {
-			L = append(L, obj{"id": j.id, "eu": j.eu, "dentro": j.dentro})
+			L = append(L, obj{"id": j.id, "eu": j.eu, "dentro": j.dentro, "time": j.time})
 		}
 	}
 	for _, j := range s.jog {
 		if j != nil {
-			j.diz(obj{"t": "sala", "cod": s.cod, "i": s.i, "d": s.d, "lider": s.lider, "sim": s.sim, "eu": j.id, "jog": L})
+			j.diz(obj{"t": "sala", "cod": s.cod, "i": s.i, "d": s.d, "lider": s.lider, "sim": s.sim, "eu": j.id, "jog": L, "ar": s.ar})
 		}
+	}
+	if s.ar > 0 {
+		avisaLista()
 	}
 }
 func (s *Sala) jogando() bool {
@@ -130,15 +141,37 @@ func (j *Jogador) sai() {
 	for _, o := range s.jog {
 		if o != nil {
 			s.acerta()
+			s.confere()
 			s.avisa()
 			return
 		}
 	}
+	s.luta = 0
 	delete(salas, s.cod)
+	if s.ar > 0 {
+		avisaLista()
+	}
+}
+
+// sala nova e vazia; nil se o servidor já tem salas demais
+func novaSala(j *Jogador) *Sala {
+	if len(salas) >= 200 {
+		j.erro("cheia")
+		return nil
+	}
+	cod := sorteia(4)
+	for salas[cod] != nil {
+		cod = sorteia(4)
+	}
+	n := &Sala{cod: cod, lider: 1, sim: 1, vagas: VAGAS, em: time.Now()}
+	salas[cod] = n
+	return n
 }
 func (s *Sala) entra(j *Jogador) bool {
-	for k := 1; k <= VAGAS; k++ {
+	for k := 1; k <= s.vagas; k++ {
 		if s.jog[k] == nil {
+			s.escolheTime(j)
+			delete(olham, j)
 			j.id, j.sala, s.jog[k] = k, s, j
 			return true
 		}
@@ -153,6 +186,7 @@ type Pedido struct {
 	I   int             `json:"i"`
 	D   int             `json:"d"`
 	Lv  int             `json:"lv"`
+	Ar  int             `json:"ar"`
 	Eu  json.RawMessage `json:"eu"`
 }
 
@@ -183,6 +217,8 @@ func (j *Jogador) trata(m []byte) {
 		return
 	}
 	switch p.T {
+	case "arenas", "acriar", "atime", "acomecar", "amorri":
+		j.trataArena(p)
 	case "criar", "entrar":
 		if p.V != VERSAO {
 			j.erro("versao")
@@ -203,7 +239,7 @@ func (j *Jogador) trata(m []byte) {
 				j.erro("jogando")
 			default:
 				cheia := true
-				for _, q := range o.jog[1:] {
+				for _, q := range o.jog[1 : o.vagas+1] {
 					cheia = cheia && q != nil
 				}
 				if cheia {
@@ -218,30 +254,25 @@ func (j *Jogador) trata(m []byte) {
 			return
 		}
 		j.sai()
-		if len(salas) >= 200 {
-			j.erro("cheia")
+		n := novaSala(j)
+		if n == nil {
 			return
 		}
-		cod := sorteia(4)
-		for salas[cod] != nil {
-			cod = sorteia(4)
-		}
-		n := &Sala{cod: cod, i: p.I, d: p.D, lider: 1, sim: 1}
-		salas[cod] = n
+		n.i, n.d = p.I, p.D
 		n.entra(j)
 		n.avisa()
-		fmt.Println(hora(), "Sala criada:", cod)
+		fmt.Println(hora(), "Sala criada:", n.cod)
 	case "eu":
 		if s != nil {
 			s.avisa()
 		}
 	case "masm":
-		if s != nil && s.lider == j.id && !s.jogando() {
+		if s != nil && s.ar == 0 && s.lider == j.id && !s.jogando() {
 			s.i, s.d = p.I, p.D
 			s.avisa()
 		}
 	case "comecar":
-		if s == nil || s.lider != j.id {
+		if s == nil || s.ar > 0 || s.lider != j.id {
 			return
 		}
 		if s.jogando() {
@@ -268,6 +299,7 @@ func (j *Jogador) trata(m []byte) {
 		if s != nil && j.dentro {
 			j.dentro = false
 			s.acerta()
+			s.confere()
 			s.avisa()
 		}
 	case "sumiu": // alguém notou que quem cuida dos monstros parou de responder
@@ -393,7 +425,7 @@ func main() {
 		fmt.Println("jogador ligado, total", ligados.Load())
 		defer func() { fmt.Println("jogador saiu, total", ligados.Load()-1) }()
 		j := &Jogador{c: c, visto: time.Now()}
-		defer func() { c.Fecha(); mu.Lock(); j.sai(); mu.Unlock() }()
+		defer func() { c.Fecha(); mu.Lock(); delete(olham, j); j.sai(); mu.Unlock() }()
 		ini, n := time.Now(), 0
 		for {
 			b, err := c.Le()
