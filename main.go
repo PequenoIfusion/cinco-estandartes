@@ -24,7 +24,7 @@ import (
 
 const (
 	PORTA  = "8765"
-	VERSAO = "5.3"
+	VERSAO = "5.4"
 	VAGAS  = 3
 	LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // sem I, O, 0 e 1, que se confundem
 )
